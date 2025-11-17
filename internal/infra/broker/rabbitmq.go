@@ -37,8 +37,16 @@ func Connect() (*amqp.Channel, func() error) {
 		log.Fatal("Failed to declare an exchange:", err)
 	}
 
-	// queues
-	_, err = ch.QueueDeclare("menu-parsing.queue", true, false, false, false, nil)
+	err = ch.ExchangeDeclare("menu-parsing.dlx", "direct", true, false, false, false, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	_, err = ch.QueueDeclare("menu-parsing.queue", true, false, false, false, amqp.Table{
+		"x-dead-letter-exchange":    "menu-parsing.dlx",
+		"x-dead-letter-routing-key": "parse.menu.dlq",
+		"x-max-priority":            int32(10),
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -58,10 +66,30 @@ func Connect() (*amqp.Channel, func() error) {
 		log.Fatal(err)
 	}
 
-	// err = createDLQAndDLX(ch)
-	// if err != nil {
-	// 	log.Fatal("Failed to create DLQ:", err)
-	// }
-	// defer conn.Close()
+	_, err = ch.QueueDeclare(
+		"menu-parsing-dlq.queue",
+		true,
+		false,
+		false,
+		false,
+		amqp.Table{
+			"x-max-priority": int32(10),
+		},
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	err = ch.QueueBind(
+		"menu-parsing-dlq.queue",
+		"parse.menu.dlq",
+		"menu-parsing.dlx",
+		false,
+		nil,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	return ch, conn.Close
 }

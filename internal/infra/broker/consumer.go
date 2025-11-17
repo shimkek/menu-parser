@@ -32,11 +32,11 @@ func (c *Consumer) listenToParsingTasks(ch *amqp.Channel) {
 		log.Fatal(err)
 	}
 	log.Println("Listening to parsing tasks...")
-	go func() {
-		for m := range msgs {
-			c.processParsingTaskWithRetry(m)
-		}
-	}()
+
+	for m := range msgs {
+		go c.processParsingTaskWithRetry(m)
+	}
+
 }
 
 func (c *Consumer) processParsingTaskWithRetry(m amqp.Delivery) {
@@ -54,7 +54,7 @@ func (c *Consumer) processParsingTaskWithRetry(m amqp.Delivery) {
 	err = c.service.ProcessParsingTaskMessage(parsingTask)
 	if err != nil {
 		log.Printf("Failed to process parsing task after all retries: %v", err)
-		m.Nack(false, false) // Send to dead letter queue
+		m.Nack(false, false)
 		return
 	}
 
