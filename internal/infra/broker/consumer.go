@@ -34,26 +34,32 @@ func (c *Consumer) listenToParsingTasks(ch *amqp.Channel) {
 	log.Println("Listening to parsing tasks...")
 	go func() {
 		for m := range msgs {
-			log.Printf("Received parsing task: %s", m.Body)
-
-			var parsingTask domain.ParsingTask
-			err := json.Unmarshal(m.Body, &parsingTask)
-			if err != nil {
-				log.Printf("Failed to unmarshal parsing task: %v", err)
-				m.Nack(false, false)
-				continue
-			}
-
-			err = c.service.ProcessParsingTaskMessage(parsingTask)
-			if err != nil {
-				log.Printf("Failed to process parsing task: %v", err)
-				m.Nack(false, false)
-				continue
-			}
-
-			m.Ack(false)
+			c.processParsingTaskWithRetry(m)
 		}
 	}()
+}
+
+func (c *Consumer) processParsingTaskWithRetry(m amqp.Delivery) {
+	log.Printf("Received parsing task: %s", m.Body)
+
+	var parsingTask domain.ParsingTask
+	err := json.Unmarshal(m.Body, &parsingTask)
+	if err != nil {
+		log.Printf("Failed to unmarshal parsing task: %v", err)
+		m.Nack(false, false) // Reject without requeue (malformed message)
+		return
+	}
+
+	// Process the task (service handles retries internally)
+	err = c.service.ProcessParsingTaskMessage(parsingTask)
+	if err != nil {
+		log.Printf("Failed to process parsing task after all retries: %v", err)
+		m.Nack(false, false) // Send to dead letter queue
+		return
+	}
+
+	log.Printf("Successfully processed parsing task %s", parsingTask.ID.Hex())
+	m.Ack(false)
 }
 
 func (c *Consumer) listenToProductUpdates(ch *amqp.Channel) {

@@ -45,10 +45,7 @@ func main() {
 	workerService := service.NewWorkerService(mongoStore, sheetsService)
 
 	ch, closeConn := broker.Connect()
-	defer func() {
-		ch.Close()
-		closeConn()
-	}()
+	defer closeConn()
 	consumer := broker.NewConsumer(workerService)
 
 	// Channel to listen for interrupt signals

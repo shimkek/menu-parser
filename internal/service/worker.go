@@ -202,7 +202,7 @@ func (s *WorkerService) parseSpreadsheet(spreadsheetID, restaurantName string) (
 
 func (s *WorkerService) ProcessParsingTaskMessage(parsingTask domain.ParsingTask) error {
 	log.Printf("Processing parsing task %s for spreadsheet ID: %s", parsingTask.ID.Hex(), parsingTask.SpreadsheetID)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*60)
 	defer cancel()
 
 	err := s.UpdateTaskStatus(ctx, parsingTask.ID.Hex(), string(domain.StatusProcessing))
@@ -210,18 +210,50 @@ func (s *WorkerService) ProcessParsingTaskMessage(parsingTask domain.ParsingTask
 		return fmt.Errorf("failed to update task status: %w", err)
 	}
 
-	menuID, err := s.ParseAndStoreMenu(ctx, parsingTask.SpreadsheetID, parsingTask.RestaurantName)
-	if err != nil {
-		s.MarkParsingTaskFailed(ctx, parsingTask.ID.Hex(), err.Error())
-		return fmt.Errorf("failed to parse and store menu: %w", err)
-	}
-	err = s.MarkParsingTaskCompleted(ctx, parsingTask.ID.Hex(), menuID)
-	if err != nil {
-		return fmt.Errorf("failed to update task status: %w", err)
+	maxRetries := 3
+	baseDelay := 5 * time.Second
+
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		// Update retry count in database if this is a retry
+		if attempt > 0 {
+			now := time.Now()
+
+			err := s.store.UpdateTaskRetryInfo(ctx, parsingTask.ID, attempt, &now)
+			if err != nil {
+				log.Printf("Failed to update retry info for attempt %d: %v", attempt, err)
+			}
+
+			delay := time.Duration(1<<uint(attempt-1)) * baseDelay // 5s, 10s, 20s
+			log.Printf("Retrying parsing task %s (attempt %d/%d) after %v delay", parsingTask.ID.Hex(), attempt+1, maxRetries+1, delay)
+			time.Sleep(delay)
+		}
+
+		menuID, err := s.ParseAndStoreMenu(ctx, parsingTask.SpreadsheetID, parsingTask.RestaurantName)
+		if err == nil {
+			err = s.MarkParsingTaskCompleted(ctx, parsingTask.ID.Hex(), menuID)
+			if err != nil {
+				log.Printf("Failed to mark task as completed: %v", err)
+				return fmt.Errorf("failed to update task status to completed: %w", err)
+			}
+
+			log.Printf("Successfully completed parsing task %s after %d attempts", parsingTask.ID.Hex(), attempt+1)
+			return nil
+		}
+
+		log.Printf("Parsing attempt %d failed for task %s: %v", attempt+1, parsingTask.ID.Hex(), err)
+
+		// If this was the last attempt, mark as failed
+		if attempt == maxRetries {
+			finalErr := s.MarkParsingTaskFailed(ctx, parsingTask.ID.Hex(), err.Error())
+			if finalErr != nil {
+				log.Printf("Failed to mark task as failed: %v", finalErr)
+			}
+			return fmt.Errorf("failed to parse and store menu after %d attempts: %w", maxRetries+1, err)
+		}
 	}
 
-	log.Printf("Completed parsing task for spreadsheet ID: %s", parsingTask.SpreadsheetID)
-	return nil
+	// This should never be reached, but just in case
+	return fmt.Errorf("unexpected end of retry loop")
 }
 
 func (s *WorkerService) ProcessStatusAuditMessage(statusAudit domain.ProductStatusAudit) error {

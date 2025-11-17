@@ -78,6 +78,15 @@ func NewMongoConnection() (*mongo.Client, error) {
 	}
 	return client, nil
 }
+func (s *Store) UpdateTaskRetryInfo(ctx context.Context, taskID primitive.ObjectID, attempt int, time *time.Time) error {
+	update := bson.M{
+		"$set": bson.M{
+			"retry_count": attempt,
+		},
+	}
+	_, err := s.Tasks.UpdateByID(ctx, taskID, update)
+	return err
+}
 
 func (s *Store) CreateParsingTask(ctx context.Context, parsingTask domain.ParsingTask) error {
 	_, err := s.Tasks.InsertOne(ctx, parsingTask)
