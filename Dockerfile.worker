@@ -1,0 +1,17 @@
+FROM golang:1.24.3-alpine AS builder
+
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o worker ./cmd/worker
+
+FROM alpine:3.19
+WORKDIR /app
+
+COPY --from=builder /app/worker ./worker
+COPY --from=builder /app/.env ./.env
+COPY --from=builder /app/service-account.json ./service-account.json
+
+ENTRYPOINT ["./worker"]
